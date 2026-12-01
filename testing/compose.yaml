@@ -1,0 +1,37 @@
+# The tests' servers: Apache CouchDB 3.5.3, the official image, one node (its HTTP API on 19984,
+# administrator `spelaion`, password `spelaion`), and the same behind TLS on 19484 (a
+# certificate for couchdb.spelaion.test signed by keys/ca.crt, from testing/gen-keys.sh). Each
+# test uses databases of its own. Memory is bounded: 384 MB and 256 MB.
+name: spelaion-plugin-couchdb
+
+services:
+  couchdb:
+    image: couchdb:3.5.3
+    mem_limit: 384m
+    environment:
+      COUCHDB_USER: spelaion
+      COUCHDB_PASSWORD: spelaion
+    # One node, which creates its system databases (_users, _replicator). The setting is
+    # written before the image's own entrypoint runs: that entrypoint fails on a file mounted
+    # read-only in its folder.
+    entrypoint:
+      - sh
+      - -c
+      - 'printf "[couchdb]\nsingle_node = true\nmax_dbs_open = 100\n" > /opt/couchdb/etc/local.d/single-node.ini && exec tini -- /docker-entrypoint.sh /opt/couchdb/bin/couchdb'
+    ports:
+      - "127.0.0.1:19984:5984"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:5984/_up >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+
+  tls:
+    image: haproxy:3.2-alpine
+    mem_limit: 256m
+    depends_on: [couchdb]
+    ports:
+      - "127.0.0.1:19484:9443"
+    volumes:
+      - ./tls/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - ./keys/server.pem:/usr/local/etc/haproxy/server.pem:ro

@@ -1,26 +1,44 @@
-# A plugin of SpelaionDB — rules for agents
+# SpelaionDB's CouchDB plugin — rules for agents
 
-An engine for [SpelaionDB](https://github.com/spelaion-dev/spelaiondb): its driver, and a small
-program that serves it to SpelaionDB over its plugin protocol. Apache-2.0.
+Apache CouchDB for [SpelaionDB](https://github.com/spelaion-dev/spelaiondb): the engine's driver,
+and a small program that serves it to SpelaionDB over its plugin protocol. Apache-2.0.
 
 **The rules of SpelaionDB's repository apply here** (its `AGENTS.md`: all the code is written
 by an agent, the compiler, the tests and CI are the only reviewer; everything in English;
 sign-off; one task, one short branch; commit subjects that read well in a changelog). This file
-says only what is different in a plugin's repository. A plugin's own `AGENTS.md` starts from
-this one and adds what is particular to its engine.
+says only what is different in this repository.
 
 ## What this is
 - `src/`: the driver. It implements `Driver` and `Connection` of `spelaion-driver-api`
-  (SpelaionDB's ADR-005): results in Arrow with `spelaion.logical` and `spelaion.native_type`
-  metadata per column.
-- `src/bin/spelaiondb-plugin-<engine>.rs`: the program. It hands the driver to
+  (SpelaionDB's ADR-005) over CouchDB's HTTP API.
+  - `http.rs` opens its own connection with `hyper`: to `connect_addr` when it is given (the
+    local end of SpelaionDB's tunnel or proxy), never through a system proxy, with TLS verified
+    against `host` (`tls.rs`, libpq's modes). The user and password go in `Authorization:
+    Basic` and are taken out of every error. CouchDB's `{"error", "reason"}` becomes the
+    request's error; 401 is a connection error. An answer is read whole, up to 64 MiB.
+  - `lib.rs`: the request the core sent (`{"method", "path", "query", "body"}`, SpelaionDB's
+    ADR-056) is checked again to be one plain path on this server before anything is sent, and
+    its query is percent-encoded. A request can be cancelled: the connection it was on is
+    dropped. The explorer's listings are the driver's own requests, whose path segments are
+    percent-encoded (a database name may hold `/`). Its objects (`_all_docs`, `_design/<name>`,
+    `_design/<name>/_view/<view>`) are a contract with the core's CouchDB routes in
+    `spelaion-dialect`, which writes what opening each one runs.
+  - `rows.rs`: answers into Arrow by ADR-056's rule: Mango's `docs`, a view's `rows` and
+    `_changes`' `results` are one row each, the first batch's fields as typed columns
+    (integers, doubles, booleans, strings; anything else or mixed is JSON), and `…` for what
+    does not fit. Mango's `warning` is a notice.
+- `src/bin/spelaiondb-plugin-couchdb.rs`: the program. It hands the driver to
   `spelaion_plugin_sdk::run` and nothing else.
-- `tests/`: the engine's own tests (its types against the engine's own text), and
-  `tests/conformance.rs`: SpelaionDB's conformance set against this program, and `plugin.toml`
-  checked against what the program says of itself.
+- `tests/couchdb.rs`: the explorer, Mango queries and their types, views, the server's errors,
+  where the password goes, a user who is not an administrator, a database whose name holds `/`,
+  and TLS verified against the server's name. Each test uses databases of its own, and the
+  wrong-password test a user of its own (CouchDB locks a user out after a few failed logins).
+  `tests/conformance.rs`: SpelaionDB's conformance set against this program, cancel included,
+  and `plugin.toml` checked against what the program says of itself.
+- `testing/` and `ci/services.sh`: CouchDB 3.5.3 (the official image, one node) on 19984 and a
+  TLS proxy on 19484 with a certificate for `couchdb.spelaion.test` (`testing/gen-keys.sh`).
+  Memory is bounded (384 MB and 256 MB).
 - `plugin.toml`: the protocol version, the engines and the lowest SpelaionDB of this plugin.
-- In this repository only: `.github/workflows/plugin-ci.yml` and `plugin-release.yml`, the
-  workflows every plugin calls. A change to them reaches every plugin: it needs an owner.
 
 ## A plugin is the wire, not the rules
 SpelaionDB's core splits, classifies and guards statements, keeps secrets, opens tunnels and
